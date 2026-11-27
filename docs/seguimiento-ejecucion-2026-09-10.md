@@ -1,6 +1,6 @@
 # Seguimiento de ejecución — 2026-09-10
 
-Estado de coordinación documental derivado del [plan de ejecución y reparto de modelos](plan-ejecucion-y-modelos-2026-09-10.md), el [workflow de auditorías](workflow-auditorias-2026-09-10/README.md) y el [catálogo de paquetes](workflow-auditorias-2026-09-10/paquetes.json). El plan original conserva 24 paquetes y **336 tareas históricas**; la concreción registrada previamente elevó el recuento refinado a **435**. Las revisiones de P-05 y P-06 añaden 20 y 18 tareas respectivamente, P-09 y P-07 añaden otras 16 cada uno y P-12 añade 18 tras su revisión, por lo que el recuento refinado validado actual es **523**. El cierre de A-11 acepta 18 tareas y el mínimo P-11 acepta 16; el paquete auxiliar 252 tiene 6 tareas aceptadas y el paquete 253 tiene 24 tareas aceptadas. Tras aceptar las 24 tareas de P-01, las 18 tareas de fundamento P-02 y T001–T008/T010 de P-04, el recuento operativo actual es **292 aceptadas de 553 combinadas** (523 refinadas + 30 auxiliares), con **261 pendientes**; no sustituye silenciosamente el histórico 336.
+Estado de coordinación documental derivado del [plan de ejecución y reparto de modelos](plan-ejecucion-y-modelos.md), el [workflow de auditorías](workflow-auditorias-2026-09-10/README.md) y el [catálogo de paquetes](workflow-auditorias-2026-09-10/paquetes.json). El plan original conserva 24 paquetes y **336 tareas históricas**; la concreción registrada previamente elevó el recuento refinado a **435**. Las revisiones de P-05 y P-06 añaden 20 y 18 tareas respectivamente, P-09 y P-07 añaden otras 16 cada uno y P-12 añade 18 tras su revisión, por lo que el recuento refinado validado actual es **523**. El cierre de A-11 acepta 18 tareas y el mínimo P-11 acepta 16; el paquete auxiliar 252 tiene 6 tareas aceptadas y el paquete 253 tiene 24 tareas aceptadas. Tras aceptar las 24 tareas de P-01, las 18 tareas de fundamento P-02 y T001–T008/T010 de P-04, el recuento operativo actual es **292 aceptadas de 553 combinadas** (523 refinadas + 30 auxiliares), con **261 pendientes**; no sustituye silenciosamente el histórico 336.
 
 ## Estado actual
 
@@ -107,7 +107,7 @@ Hasta que cada gate anterior tenga resultados reales, el estado es pendiente o e
 
 ## Fuentes locales
 
-- [Plan de ejecución y modelos](plan-ejecucion-y-modelos-2026-09-10.md)
+- [Plan de ejecución y modelos](plan-ejecucion-y-modelos.md)
 - [README del workflow](workflow-auditorias-2026-09-10/README.md)
 - [Paquetes en JSON](workflow-auditorias-2026-09-10/paquetes.json)
 - [Diagnóstico y causas raíz](workflow-auditorias-2026-09-10/diagnostico.md)

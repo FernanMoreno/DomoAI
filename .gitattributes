@@ -1,0 +1,14 @@
+# Keep repository text in LF regardless of the editor or OS (Windows/WSL).
+# Prevents CRLF-only diffs and broken shebang scripts in CI/containers.
+* text=auto eol=lf
+
+# Binary artifacts must never be normalized.
+*.sqlite3 binary
+*.sqlite3.lock binary
+*.db binary
+*.knxproj binary
+*.png binary
+*.jpg binary
+*.pdf binary
+*.whl binary
+*.gz binary

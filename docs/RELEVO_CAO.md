@@ -33,7 +33,7 @@ No se modificó código de producto ni tests en esta reanudación.
 - El entorno `.venv` es Linux y funciona desde WSL Ubuntu con Python
   3.12.13; no reemplazarlo por un venv Windows. `uv`, `graphify` y
   `project-composition-check` están disponibles allí. Directorio WSL:
-  `/mnt/c/Users/ferna/OneDrive/Escritorio/DomoAI`.
+  `/mnt/c/Users/ferna/Desktop/DomoAI`.
 - Para Spec Kit usar `SPECIFY_FEATURE_DIRECTORY=specs/243-household-consent`
   al consultar prerrequisitos: `.specify/feature.json` apunta a P02. No
   modificar ese estado compartido por conveniencia.
@@ -72,7 +72,7 @@ aceptado **PASS WITH RISKS** y no se reabre salvo regresión causal demostrada.
 - Seguimiento y contadores:
   `docs/seguimiento-ejecucion-2026-09-10.md`.
 - Orden, dependencias y modelos:
-  `docs/plan-ejecucion-y-modelos-2026-09-10.md`.
+  `docs/plan-ejecucion-y-modelos.md`.
 - Índice de paquetes:
   `docs/workflow-auditorias-2026-09-10/README.md`.
 - P04: `specs/243-household-consent/spec.md`, `plan.md`, `tasks.md`,

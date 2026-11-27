@@ -8,8 +8,8 @@
   "schema": 1,
   "vault_context": {
     "linux": "/home/felni/Documents/Obsidian/DomoAIVault",
-    "repository": "/mnt/c/Users/ferna/OneDrive/Escritorio/DomoAI",
-    "repository_windows": "C:\\Users\\ferna\\OneDrive\\Escritorio\\DomoAI",
+    "repository": "/mnt/c/Users/ferna/Desktop/DomoAI",
+    "repository_windows": "C:\\Users\\ferna\\Desktop\\DomoAI",
     "windows": "\\\\wsl.localhost\\Ubuntu\\home\\felni\\Documents\\Obsidian\\DomoAIVault"
   }
 }

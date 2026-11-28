@@ -62,6 +62,14 @@ class GatewayApplication:
     _lifecycle_lock: Any = field(default_factory=threading.Lock, init=False, repr=False)
 
     def __post_init__(self) -> None:
+        try:
+            self._compose()
+        except BaseException:
+            # A resident adapter built before the failure must not outlive it.
+            self._close_resident()
+            raise
+
+    def _compose(self) -> None:
         app = self.server.streamable_http_app()
         connection_manager = getattr(self.runtime, "connection_manager", None)
         if connection_manager is not None:
@@ -138,16 +146,20 @@ class GatewayApplication:
 
         @asynccontextmanager
         async def managed_lifespan(starlette_app: Any) -> AsyncIterator[None]:
-            async with original_lifespan(starlette_app):
-                try:
-                    yield
-                finally:
-                    self._close_resident()
-                    # FastMCP's session manager cancels its task group and
-                    # clears its transport table during lifespan exit. Close
-                    # active transports first so SSE responses release their
-                    # server-side memory streams before that table disappears.
-                    await self.close_http_sessions()
+            try:
+                async with original_lifespan(starlette_app):
+                    try:
+                        yield
+                    finally:
+                        self._close_resident()
+                        # FastMCP's session manager cancels its task group and
+                        # clears its transport table during lifespan exit. Close
+                        # active transports first so SSE responses release their
+                        # server-side memory streams before that table disappears.
+                        await self.close_http_sessions()
+            finally:
+                # Also when the lifespan entry itself fails (idempotent close).
+                self._close_resident()
 
         app.router.lifespan_context = managed_lifespan
         self._app = app
@@ -259,6 +271,18 @@ class GatewayApplication:
                     verifier.reload()
                 except ValueError:
                     raise ValueError("credential reload failed") from None
+            self._check_reloaded_separation()
+
+    def _check_reloaded_separation(self) -> None:
+        """Diagnose overlapping credentials after reload; resident stays closed anyway."""
+
+        resident, shared = self._resident_verifier, self.client_token_verifier
+        if resident is None or shared is None:
+            return
+        from domoai.management.consent import credentials_separated
+
+        if not credentials_separated(resident.credential_snapshot(), shared.credential_snapshot()):
+            raise ValueError("credential reload left resident and MCP credentials not separated")
 
     async def close(self) -> None:
         with self._lifecycle_lock:

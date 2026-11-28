@@ -570,13 +570,17 @@ async def _chat_revocation(
     store = context.approval_store
     if not store.durable:
         raise unavailable()
-    grant = store.get_grant(approval_id)
-    if grant is None:
-        raise unavailable()
     policy = _authority_policy(context) or AuthorityPolicy()
     scope = (policy.tenant_id, policy.household_id)
-    if (grant.authority.tenant_id, grant.authority.household_id) != scope:
-        raise DomainError(ErrorCode.INSUFFICIENT_SCOPE, "Grant household is not authorized")
+    # Unknown, revoked and other-household grants get one indistinguishable answer.
+    try:
+        grant = store.get_grant(approval_id)
+    except DomainError as error:
+        if error.code not in {ErrorCode.CONSENT_REVOKED, ErrorCode.APPROVAL_REQUIRED}:
+            raise
+        grant = None
+    if grant is None or (grant.authority.tenant_id, grant.authority.household_id) != scope:
+        raise unavailable()
     async with context.chat_confirmation_gate.hold(scope):
         plan = await _resolve_plan(context, grant.plan_id)
         authority = current_authority() or policy.local_context()

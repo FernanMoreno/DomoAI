@@ -21,6 +21,8 @@ _RESIDENT_RESERVED_PATHS = frozenset(
         "/api/v1/resident/decisions",
     }
 )
+# C6 receipts: GET/HEAD of exactly one segment under the decisions route.
+_RESIDENT_RECEIPT_PREFIX = "/api/v1/resident/decisions/"
 
 
 class Settings(StrictModel):
@@ -296,7 +298,10 @@ class Settings(StrictModel):
                 "MCP path must be a literal absolute URL path of non-empty ASCII segments "
                 "(A-Z a-z 0-9 . _ ~ -) without trailing slash, templates or wildcards"
             )
-        if self.mcp_path in _RESIDENT_RESERVED_PATHS:
+        if self.mcp_path in _RESIDENT_RESERVED_PATHS or (
+            self.mcp_path.startswith(_RESIDENT_RECEIPT_PREFIX)
+            and "/" not in self.mcp_path.removeprefix(_RESIDENT_RECEIPT_PREFIX)
+        ):
             raise ValueError("MCP path must not use a reserved resident consent route")
         parsed_url = urlparse(self.mcp_public_url)
         if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:

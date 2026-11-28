@@ -372,6 +372,11 @@ class ResidentAdmission:
             raise ResidentAdmissionError(ErrorCode.INSUFFICIENT_SCOPE) from None
 
 
+def credentials_separated(resident: CredentialSnapshot, *peers: CredentialSnapshot) -> bool:
+    """Same separation proof as admission: distinct file, inode and token hashes."""
+    return ResidentAdmission._separated((resident, *peers))
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class ResidentSession:
     session_id: str

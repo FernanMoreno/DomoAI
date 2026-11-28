@@ -205,18 +205,18 @@ async def test_a_plan_mutated_during_the_confirmation_is_never_approved() -> Non
 
 
 async def test_the_verification_code_is_fresh_and_never_leaks_into_errors() -> None:
-    _, server, validated = await setup()
+    context, server, validated = await setup()
     first, second = Human(approve=False), Human(approve=False)
     async with client(server, first) as session:
         result = structured(await session.call_tool("request_approval", args(validated)))
     code = _CODE.search(first.messages[0]).group(1)  # type: ignore[union-attr]
     assert code not in str(result)
+    # Lift the decline cooldown so a second dialogue really happens (RR-03).
+    context.chat_confirmation_gate._cooldowns.clear()
     async with client(server, second) as session:
-        # A different confirmation (cooldown aside) must never reuse the previous code.
-        await asyncio.sleep(0)
         await session.call_tool("request_approval", args(validated))
-    if second.messages:
-        assert _CODE.search(second.messages[0]).group(1) != code  # type: ignore[union-attr]
+    assert second.messages, "the second confirmation must open a new dialogue"
+    assert _CODE.search(second.messages[0]).group(1) != code  # type: ignore[union-attr]
 
 
 async def test_a_timeout_releases_the_lock_and_is_reported() -> None:
@@ -429,3 +429,164 @@ async def test_chat_confirmation_requires_a_transport_that_can_carry_elicitation
     monkeypatch.delenv("DOMOAI_MCP_JSON_RESPONSE")
     with pytest.raises(ValueError):
         Settings(mcp_chat_confirmation=True, mcp_chat_confirmation_timeout_seconds=5)
+
+
+# --- independent review remediation RR-01, RR-03, RR-04 (2026-11-27) ---------------------------
+
+
+class _Answer:
+    def __init__(self, code: str) -> None:
+        self.action = "accept"
+        self.data = type("Data", (), {"aprobar": True, "codigo": code})()
+
+
+class _Ctx:
+    """A minimal elicitation-capable context that answers with the code it was shown."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        elicitation = type("Elicitation", (), {"form": object(), "url": None})()
+        capabilities = type("Capabilities", (), {"elicitation": elicitation})()
+        params = type("Params", (), {"capabilities": capabilities})()
+        self.session = type("Session", (), {"client_params": params})()
+        self.fail = fail
+        self.codes: list[str] = []
+
+    async def elicit(self, *, message: str, schema: Any) -> Any:
+        code = _CODE.search(message).group(1)  # type: ignore[union-attr]
+        self.codes.append(code)
+        if self.fail:
+            raise ValueError("malformed client answer")
+        return _Answer(code)
+
+
+async def test_rr01_the_code_space_never_runs_out() -> None:
+    from domoai.mcp.chat_confirmation import ChatConfirmationGate
+
+    gate = ChatConfirmationGate()
+    ctx = _Ctx()
+    for index in range(9100):
+        await gate.confirm(ctx, "m", scope=("t", f"h{index}"), timeout=5)  # type: ignore[arg-type]
+    assert len(ctx.codes) == 9100
+
+
+async def test_rr01_recent_codes_are_never_reused() -> None:
+    from domoai.mcp.chat_confirmation import ChatConfirmationGate
+
+    gate = ChatConfirmationGate()
+    ctx = _Ctx()
+    for index in range(2000):
+        await gate.confirm(ctx, "m", scope=("t", f"h{index}"), timeout=5)  # type: ignore[arg-type]
+    assert len(set(ctx.codes)) == 2000
+
+
+async def test_rr01_a_malformed_answer_starts_the_cooldown() -> None:
+    from domoai.domain.errors import DomainError
+    from domoai.mcp.chat_confirmation import ChatConfirmationGate
+
+    gate = ChatConfirmationGate()
+    scope = ("t", "h")
+    with pytest.raises(DomainError) as first:
+        async with gate.hold(scope):
+            await gate.confirm(_Ctx(fail=True), "m", scope=scope, timeout=5)  # type: ignore[arg-type]
+    assert first.value.details["reason"] == "unavailable"
+    with pytest.raises(DomainError) as second:
+        async with gate.hold(scope):
+            pass
+    assert second.value.details["reason"] == "cooldown"
+
+
+async def test_rr03_a_hidden_plan_change_during_the_dialogue_is_refused() -> None:
+    context, server, validated = await setup()
+    plan_id = validated["plan"]["id"]
+
+    async def mutate_hidden_field() -> None:
+        plan = context.plans[plan_id]
+        command = plan.commands[0].model_copy(update={"intent": "something else entirely"})
+        context.plans[plan_id] = plan.model_copy(update={"commands": [command]})
+
+    human = Human(hook=mutate_hidden_field)
+    async with client(server, human) as session:
+        result = structured(await session.call_tool("request_approval", args(validated)))
+    assert human.messages, "the person must have been asked about the original plan"
+    assert "intent" not in human.messages[0] or "something else" not in human.messages[0]
+    assert "approval_id" not in result and "error" in result
+
+
+async def test_rr03_the_grant_names_the_token_client_and_ignores_meta() -> None:
+    context, server, validated = await setup()
+    async with client(server, Human()) as session:
+        result = structured(
+            await session.call_tool(
+                "request_approval",
+                args(validated),
+                meta={"client_id": "attacker-chosen", "principal_id": "attacker-chosen"},
+            )
+        )
+    grant = context.approval_store.get_grant(result["approval_id"])
+    assert grant is not None
+    assert grant.approved_by == "chat:client-a"
+    assert grant.authentication_context == "mcp_elicitation"
+    assert "attacker" not in str(grant)
+
+
+async def test_rr04_unknown_foreign_and_revoked_grants_get_the_same_answer(
+    tmp_path: Path,
+) -> None:
+    from domoai.application.authority import AuthorityPolicy
+    from domoai.domain.models import AuthorityContext, PrincipalRole
+
+    async def household(repository: Any, household_id: str | None) -> tuple[Any, Any, Any]:
+        context = await build_confirmation_required_context(
+            approval_store=ApprovalStore(persistence=repository)
+        )
+        if household_id is not None:
+            context.authority_policy = AuthorityPolicy(
+                tenant_id=context.authority_policy.tenant_id, household_id=household_id
+            )
+        context.chat_confirmation = True  # type: ignore[attr-defined]
+        server = create_domotics_server(context)
+        validated = await _validated_plan_requiring_confirmation(server, context)
+        return context, server, validated
+
+    async with durable(tmp_path) as repository:
+        own, own_server, own_plan = await household(repository, None)
+        _, other_server, other_plan = await household(repository, "another-household")
+        async with client(own_server, Human()) as session:
+            revoked = structured(await session.call_tool("request_approval", args(own_plan)))
+            await session.call_tool("revoke_approval", {"approval_id": revoked["approval_id"]})
+        other = AuthorityContext(
+            tenant_id=own.authority_policy.tenant_id,
+            household_id="another-household",
+            household_ids=["another-household"],
+            principal_id="client-b",
+            roles=[PrincipalRole.OWNER],
+        )
+        token = auth_context_var.set(
+            AuthenticatedUser(
+                AccessToken(
+                    token="opaque",
+                    client_id="client-b",
+                    scopes=["read", "mutate"],
+                    claims={"authority": other.model_dump(mode="json")},
+                )
+            )
+        )
+        try:
+            async with create_connected_server_and_client_session(
+                other_server, elicitation_callback=Human()
+            ) as session:
+                foreign = structured(await session.call_tool("request_approval", args(other_plan)))
+        finally:
+            auth_context_var.reset(token)
+        assert "approval_id" in foreign, foreign
+        own.chat_confirmation_gate._cooldowns.clear()
+        answers = []
+        probe = Human()
+        async with client(own_server, probe) as session:
+            for approval_id in ("unknown-grant", revoked["approval_id"], foreign["approval_id"]):
+                answer = structured(
+                    await session.call_tool("revoke_approval", {"approval_id": approval_id})
+                )
+                answers.append((answer["error"]["code"], answer["error"].get("details")))
+        assert probe.messages == []
+        assert answers[0] == answers[1] == answers[2], answers

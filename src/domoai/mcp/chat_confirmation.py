@@ -9,6 +9,7 @@ import json
 import secrets
 import time
 import unicodedata
+from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -114,13 +115,35 @@ class ConfirmApproval(BaseModel):
     codigo: str = Field(min_length=4, max_length=4, pattern=r"^[0-9]{4}$")
 
 
+# Codes tell dialogues apart; they are neither secrets nor proof of presence.
+# A bounded window of recent codes is never reissued, so the space (9000)
+# can never be exhausted and rejection sampling needs about two draws.
+_RECENT_CODE_WINDOW = 4500
+_COOLDOWN_SECONDS = 60
+
+
 @dataclass
 class ChatConfirmationGate:
-    """One dialogue per household, with failure cooldown and nonreused codes."""
+    """One dialogue per household, with failure cooldown and no recent code reuse."""
 
     _locks: dict[tuple[str, str], asyncio.Lock] = field(default_factory=dict)
     _cooldowns: dict[tuple[str, str], float] = field(default_factory=dict)
-    _codes: set[str] = field(default_factory=set)
+    _recent_codes: deque[str] = field(default_factory=deque)
+    _recent_set: set[str] = field(default_factory=set)
+
+    def _fresh_code(self) -> str:
+        while True:
+            code = f"{1000 + secrets.randbelow(9000):04d}"
+            if code not in self._recent_set:
+                break
+        if len(self._recent_codes) >= _RECENT_CODE_WINDOW:
+            self._recent_set.discard(self._recent_codes.popleft())
+        self._recent_codes.append(code)
+        self._recent_set.add(code)
+        return code
+
+    def _cool_down(self, scope: tuple[str, str]) -> None:
+        self._cooldowns[scope] = time.monotonic() + _COOLDOWN_SECONDS
 
     @asynccontextmanager
     async def hold(self, scope: tuple[str, str]) -> AsyncIterator[None]:
@@ -146,14 +169,7 @@ class ChatConfirmationGate:
                 raise unavailable()
         except (AttributeError, ValueError) as error:
             raise unavailable() from error
-        # Finite code space: fail closed when exhausted rather than reusing a code.
-        if len(self._codes) >= 9000:
-            raise unavailable()
-        remaining = [
-            f"{value:04d}" for value in range(1000, 10000) if f"{value:04d}" not in self._codes
-        ]
-        code = secrets.choice(remaining)
-        self._codes.add(code)
+        code = self._fresh_code()
         try:
             assert ctx is not None
             with anyio.fail_after(timeout):
@@ -163,6 +179,8 @@ class ChatConfirmationGate:
         except TimeoutError:
             raise unavailable("timeout") from None
         except Exception:
+            # A malformed answer or client error is a failed dialogue, like a decline.
+            self._cool_down(scope)
             raise unavailable() from None
         if result.action == "cancel":
             answer = "cancelled"
@@ -174,5 +192,5 @@ class ChatConfirmationGate:
             return
         else:
             answer = "declined"
-        self._cooldowns[scope] = time.monotonic() + 60
+        self._cool_down(scope)
         raise unavailable(answer)

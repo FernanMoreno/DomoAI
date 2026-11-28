@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from mcp.server.fastmcp import FastMCP
 
 from domoai.application.authority import AuthorityPolicy
@@ -44,6 +46,17 @@ def _adapter_ids(adapter: object) -> tuple[str, ...]:
     return tuple(sorted(ids))
 
 
+def _loaded_from(verifier: StaticBearerTokenVerifier, token_file: Path) -> bool:
+    """Prove the injected verifier loaded the configured file, not a lookalike."""
+    source = verifier.credential_snapshot().source
+    if source is None:
+        return False
+    try:
+        return source.canonical_path == str(Path(token_file).resolve(strict=True))
+    except (OSError, RuntimeError):
+        return False
+
+
 async def build_configured_server(
     settings: Settings | None = None,
     *,
@@ -70,6 +83,7 @@ async def build_configured_server(
         if (
             type(client_token_verifier) is not StaticBearerTokenVerifier
             or resolved_settings.mcp_client_token_file is None
+            or not _loaded_from(client_token_verifier, resolved_settings.mcp_client_token_file)
         ):
             raise ValueError("an injected client token verifier requires a configured token file")
     elif resolved_settings.mcp_client_token_file is not None:

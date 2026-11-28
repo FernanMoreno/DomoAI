@@ -290,3 +290,23 @@ def test_t012_b0_resident_paths_are_reserved_with_or_without_the_pair(
 def test_t012_b0_reserved_path_neighbors_remain_valid() -> None:
     for path in ("/api/v1/resident", "/api/v1/resident/session/x", "/api/v1/resident/sessions"):
         assert Settings(mcp_path=path).mcp_path == path
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/resident/decisions/mcp",
+        "/api/v1/resident/decisions/x",
+        "/api/v1/resident/decisions/.a",
+    ],
+)
+def test_rr02_the_c6_receipt_space_is_reserved(path: str) -> None:
+    with pytest.raises(ValueError, match="MCP path"):
+        Settings(mcp_path=path)
+
+
+@pytest.mark.parametrize(
+    "path", ["/api/v1/resident/decisions/a/b", "/api/v1/resident/decisionsx", "/api/v1/mcp"]
+)
+def test_rr02_paths_outside_the_receipt_space_are_allowed(path: str) -> None:
+    assert Settings(mcp_path=path).mcp_path == path

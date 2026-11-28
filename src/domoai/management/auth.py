@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from mcp.server.auth.provider import AccessToken
 
 from domoai.application.authority import authority_from_token_claims
+from domoai.config.resident_paths import RESIDENT_CONSENT_POSTS, is_resident_receipt_path
 from domoai.domain.models import AuthorityContext, PrincipalRole
 
 _READ_SCOPE_ALIASES = frozenset(
@@ -151,16 +152,9 @@ def is_public_management_shell(method: str, path: str) -> bool:
 def is_resident_consent_request(method: str, path: str) -> bool:
     """Classify only the resident surfaces: three POSTs and the decision-receipt read."""
 
-    prefix = "/api/v1/resident/decisions/"
     if method in {"GET", "HEAD"}:
-        return (
-            path.startswith(prefix) and len(path) > len(prefix) and "/" not in path[len(prefix) :]
-        )
-    return method == "POST" and path in {
-        "/api/v1/resident/session",
-        "/api/v1/resident/reviews",
-        "/api/v1/resident/decisions",
-    }
+        return is_resident_receipt_path(path)
+    return method == "POST" and path in RESIDENT_CONSENT_POSTS
 
 
 __all__ = [

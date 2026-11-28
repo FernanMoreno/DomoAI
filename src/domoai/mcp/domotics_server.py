@@ -560,6 +560,24 @@ async def _chat_approval(
         )
 
 
+_UNAVAILABLE_GRANT_CODES = frozenset(
+    {ErrorCode.CONSENT_REVOKED, ErrorCode.APPROVAL_REQUIRED, ErrorCode.SOURCE_UNAVAILABLE}
+)
+
+
+def _scoped_grant(store: Any, approval_id: str, scope: tuple[str, str]) -> Any:
+    """Unknown, inactive, unreadable and other-household grants get one indistinguishable answer."""
+    try:
+        grant = store.get_grant(approval_id)
+    except DomainError as error:
+        if error.code not in _UNAVAILABLE_GRANT_CODES:
+            raise
+        grant = None
+    if grant is None or (grant.authority.tenant_id, grant.authority.household_id) != scope:
+        raise unavailable()
+    return grant
+
+
 async def _chat_revocation(
     context: DomoticsMcpContext,
     ctx: Context[Any, Any] | None,
@@ -572,15 +590,7 @@ async def _chat_revocation(
         raise unavailable()
     policy = _authority_policy(context) or AuthorityPolicy()
     scope = (policy.tenant_id, policy.household_id)
-    # Unknown, revoked and other-household grants get one indistinguishable answer.
-    try:
-        grant = store.get_grant(approval_id)
-    except DomainError as error:
-        if error.code not in {ErrorCode.CONSENT_REVOKED, ErrorCode.APPROVAL_REQUIRED}:
-            raise
-        grant = None
-    if grant is None or (grant.authority.tenant_id, grant.authority.household_id) != scope:
-        raise unavailable()
+    grant = _scoped_grant(store, approval_id, scope)
     async with context.chat_confirmation_gate.hold(scope):
         plan = await _resolve_plan(context, grant.plan_id)
         authority = current_authority() or policy.local_context()
@@ -606,7 +616,7 @@ async def _chat_revocation(
         )
         await _chat_dialog(context, ctx, body, scope=scope, subject_id=approval_id)
         # Recheck active status and current ACL after the dialogue and before elevation.
-        if store.get_grant(approval_id) != grant:
+        if _scoped_grant(store, approval_id, scope) != grant:
             raise unavailable()
         current = await _resolve_plan(context, grant.plan_id)
         if current is not None:

@@ -130,11 +130,14 @@ class ChatConfirmationGate:
     _cooldowns: dict[tuple[str, str], float] = field(default_factory=dict)
     _recent_codes: deque[str] = field(default_factory=deque)
     _recent_set: set[str] = field(default_factory=set)
+    _pending: set[str] = field(default_factory=set)
 
     def _fresh_code(self) -> str:
+        # Pending dialogues (at most one per household) are excluded even when their
+        # code has already left the recent window.
         while True:
             code = f"{1000 + secrets.randbelow(9000):04d}"
-            if code not in self._recent_set:
+            if code not in self._recent_set and code not in self._pending:
                 break
         if len(self._recent_codes) >= _RECENT_CODE_WINDOW:
             self._recent_set.discard(self._recent_codes.popleft())
@@ -170,6 +173,7 @@ class ChatConfirmationGate:
         except (AttributeError, ValueError) as error:
             raise unavailable() from error
         code = self._fresh_code()
+        self._pending.add(code)
         try:
             assert ctx is not None
             with anyio.fail_after(timeout):
@@ -182,6 +186,8 @@ class ChatConfirmationGate:
             # A malformed answer or client error is a failed dialogue, like a decline.
             self._cool_down(scope)
             raise unavailable() from None
+        finally:
+            self._pending.discard(code)
         if result.action == "cancel":
             answer = "cancelled"
         elif (

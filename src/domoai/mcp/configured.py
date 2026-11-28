@@ -47,14 +47,26 @@ def _adapter_ids(adapter: object) -> tuple[str, ...]:
 
 
 def _loaded_from(verifier: StaticBearerTokenVerifier, token_file: Path) -> bool:
-    """Prove the injected verifier loaded the configured file, not a lookalike."""
+    """Prove the injected verifier loaded the configured file, not a lookalike.
+
+    The proof is the canonical path plus the current device and inode, so a file
+    replaced after loading is refused. Without recorded provenance (``source`` is
+    None, e.g. a filesystem whose metadata could not be read at load time) the
+    verifier is refused on purpose: fail closed rather than trust an unproven file.
+    """
     source = verifier.credential_snapshot().source
     if source is None:
         return False
     try:
-        return source.canonical_path == str(Path(token_file).resolve(strict=True))
+        canonical = Path(token_file).resolve(strict=True)
+        current = canonical.stat()
     except (OSError, RuntimeError):
         return False
+    return (source.canonical_path, source.device_id, source.inode) == (
+        str(canonical),
+        current.st_dev,
+        current.st_ino,
+    )
 
 
 async def build_configured_server(

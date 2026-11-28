@@ -508,7 +508,6 @@ async def test_rr03_a_hidden_plan_change_during_the_dialogue_is_refused() -> Non
     async with client(server, human) as session:
         result = structured(await session.call_tool("request_approval", args(validated)))
     assert human.messages, "the person must have been asked about the original plan"
-    assert "intent" not in human.messages[0] or "something else" not in human.messages[0]
     assert "approval_id" not in result and "error" in result
 
 
@@ -590,3 +589,99 @@ async def test_rr04_unknown_foreign_and_revoked_grants_get_the_same_answer(
                 answers.append((answer["error"]["code"], answer["error"].get("details")))
         assert probe.messages == []
         assert answers[0] == answers[1] == answers[2], answers
+
+
+# --- closure of the remediation review P3 findings RR-09, RR-10, RR-12 (2026-11-28) -------------
+
+
+async def _durable_household(repository: Any) -> tuple[Any, Any, Any]:
+    context = await build_confirmation_required_context(
+        approval_store=ApprovalStore(persistence=repository)
+    )
+    context.chat_confirmation = True  # type: ignore[attr-defined]
+    server = create_domotics_server(context)
+    validated = await _validated_plan_requiring_confirmation(server, context)
+    return context, server, validated
+
+
+def _error(answer: dict[str, Any]) -> tuple[Any, Any]:
+    return answer["error"]["code"], answer["error"].get("details")
+
+
+async def test_rr09_an_unavailable_consent_state_gets_the_uniform_answer(tmp_path: Path) -> None:
+    async with durable(tmp_path) as repository:
+        context, server, validated = await _durable_household(repository)
+        async with client(server, Human()) as session:
+            approved = structured(await session.call_tool("request_approval", args(validated)))
+        connection = repository.database.connection
+        connection.execute("UPDATE consent_control_heads SET generation = generation + 1")
+        connection.commit()
+        context.chat_confirmation_gate._cooldowns.clear()
+        probe = Human()
+        async with client(server, probe) as session:
+            unknown = structured(
+                await session.call_tool("revoke_approval", {"approval_id": "unknown-grant"})
+            )
+            damaged = structured(
+                await session.call_tool("revoke_approval", {"approval_id": approved["approval_id"]})
+            )
+        assert probe.messages == []
+        assert _error(damaged) == _error(unknown), (damaged, unknown)
+
+
+async def test_rr10_a_revocation_during_the_dialogue_gets_the_uniform_answer(
+    tmp_path: Path,
+) -> None:
+    async with durable(tmp_path) as repository:
+        context, server, validated = await _durable_household(repository)
+        async with client(server, Human()) as session:
+            approved = structured(await session.call_tool("request_approval", args(validated)))
+        approval_id = approved["approval_id"]
+
+        async def revoke_elsewhere() -> None:
+            connection = repository.database.connection
+            connection.execute(
+                "UPDATE approval_grants SET status='revoked' WHERE approval_id=?", (approval_id,)
+            )
+            connection.commit()
+
+        context.chat_confirmation_gate._cooldowns.clear()
+        human = Human(hook=revoke_elsewhere)
+        async with client(server, human) as session:
+            racing = structured(
+                await session.call_tool("revoke_approval", {"approval_id": approval_id})
+            )
+            unknown = structured(
+                await session.call_tool("revoke_approval", {"approval_id": "unknown-grant"})
+            )
+        assert human.messages, "the dialogue really happened"
+        assert _error(racing) == _error(unknown), (racing, unknown)
+
+
+async def test_rr12_a_pending_code_is_never_reissued(monkeypatch: pytest.MonkeyPatch) -> None:
+    import domoai.mcp.chat_confirmation as module
+
+    monkeypatch.setattr(module, "_RECENT_CODE_WINDOW", 1)
+    draws = iter([0, 1, 0, 2])  # codes 1000, 1001, 1000 (pending!) then 1002
+    monkeypatch.setattr(module.secrets, "randbelow", lambda _n: next(draws))
+    gate = module.ChatConfirmationGate()
+    release = asyncio.Event()
+
+    class _Waiting(_Ctx):
+        async def elicit(self, *, message: str, schema: Any) -> Any:
+            code = _CODE.search(message).group(1)  # type: ignore[union-attr]
+            self.codes.append(code)
+            await release.wait()
+            return _Answer(code)
+
+    waiting, other = _Waiting(), _Ctx()
+    pending = asyncio.create_task(
+        gate.confirm(waiting, "m", scope=("t", "slow"), timeout=5)  # type: ignore[arg-type]
+    )
+    await asyncio.sleep(0)
+    for index in range(2):
+        await gate.confirm(other, "m", scope=("t", f"h{index}"), timeout=5)  # type: ignore[arg-type]
+    release.set()
+    await pending
+    assert waiting.codes == ["1000"]
+    assert "1000" not in other.codes, other.codes

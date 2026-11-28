@@ -120,3 +120,50 @@ async def test_rr07_reload_reports_overlapping_resident_and_mcp_credentials(
         assert files["tokens"]["mcp"] not in str(caught.value)
         assert gateway._resident_consent is not None
         assert gateway._resident_consent._closed is True
+
+
+async def test_rr11_a_verifier_of_a_replaced_file_is_refused(tmp_path: Path) -> None:
+    import os
+    import shutil
+
+    from domoai.mcp.auth import StaticBearerTokenVerifier
+    from domoai.mcp.configured import build_configured_server
+
+    files = _b1_provision(tmp_path)
+    mcp_file = files["paths"]["mcp"]
+    stale = StaticBearerTokenVerifier.from_file(mcp_file)
+    # Same canonical path, different physical file: the verifier did not load this one.
+    replacement = tmp_path / "replacement.json"
+    shutil.copy2(mcp_file, replacement)
+    os.replace(replacement, mcp_file)
+    with pytest.raises(ValueError, match="token file"):
+        await build_configured_server(
+            _settings(tmp_path, **_b1_overrides(files)),
+            require_configured_adapter=False,
+            control_plane_mode=True,
+            client_token_verifier=stale,
+        )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/resident/decisions/x",
+        "/api/v1/resident/decisions/a/b",
+        "/api/v1/resident/decisionsx",
+        "/api/v1/resident/session",
+        "/api/v1/mcp",
+    ],
+)
+async def test_rr14_settings_and_management_share_one_receipt_predicate(path: str) -> None:
+    from domoai.config.resident_paths import is_resident_receipt_path
+    from domoai.management.auth import is_resident_consent_request
+
+    assert is_resident_consent_request("GET", path) is is_resident_receipt_path(path)
+    try:
+        Settings(mcp_path=path)
+        rejected = False
+    except ValueError:
+        rejected = True
+    reserved_post = is_resident_consent_request("POST", path)
+    assert rejected is (is_resident_receipt_path(path) or reserved_post)
